@@ -1,12 +1,15 @@
 const { pool } = require('../config/database');
 
 function validateAuthorNames(author) {
+  const isInvalidName = (name) =>
+    typeof name !== 'string' ||
+    name.trim() === '' ||
+    /^(?:\\[tnr])+$/u.test(name.trim());
+
   if (
     !author ||
-    typeof author.first_name !== 'string' ||
-    author.first_name.trim() === '' ||
-    typeof author.last_name !== 'string' ||
-    author.last_name.trim() === ''
+    isInvalidName(author.first_name) ||
+    isInvalidName(author.last_name)
   ) {
     throw new TypeError(
       'first_name et last_name doivent être des chaînes non vides.',
