@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node tests/authorModel.test.js && node tests/bookModel.test.js && node tests/memberModel.test.js && node tests/loanModel.test.js && node tests/userModel.test.js"
   },
   "repository": {
     "type": "git",
