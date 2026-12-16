@@ -399,6 +399,58 @@ async function main() {
       assert.equal(response.status, 400);
     });
 
+    await runTest('les validations HTTP et les ressources absentes ont les bons statuts', async () => {
+      const invalidAuthor = await request('/api/authors', {
+        method: 'POST',
+        token: librarianToken,
+        body: { first_name: ' ', last_name: 'Invalid' },
+      });
+      assert.equal(invalidAuthor.status, 400);
+
+      const invalidBook = await request('/api/books', {
+        method: 'POST',
+        token: librarianToken,
+        body: { title: 'Invalid book', id_author: 0 },
+      });
+      assert.equal(invalidBook.status, 400);
+
+      const invalidMember = await request('/api/members', {
+        method: 'POST',
+        token: librarianToken,
+        body: {
+          first_name: 'Invalid',
+          last_name: 'Member',
+          email: 'not-an-email',
+          registration_date: '2026-01-01',
+          status: 'Active',
+        },
+      });
+      assert.equal(invalidMember.status, 400);
+
+      const invalidLoan = await request('/api/loans', {
+        method: 'POST',
+        token: librarianToken,
+        body: {
+          loan_date: '2026-02-31',
+          status: 'Borrowed',
+          id_member: 1,
+          id_book: 1,
+          id_user: librarianId,
+        },
+      });
+      assert.equal(invalidLoan.status, 400);
+
+      const invalidId = await request('/api/books/not-an-id', {
+        token: librarianToken,
+      });
+      assert.equal(invalidId.status, 400);
+
+      const missingBook = await request('/api/books/2147483647', {
+        token: librarianToken,
+      });
+      assert.equal(missingBook.status, 404);
+    });
+
     await runTest('les erreurs JSON et les routes inconnues sont normalisées', async () => {
       const invalidJson = await request('/api/auth/login', {
         method: 'POST',
