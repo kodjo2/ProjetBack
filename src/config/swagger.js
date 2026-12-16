@@ -7,9 +7,19 @@ const options = {
     info: {
       title: 'Library Manager API',
       description:
-        'A REST API for managing library users, authors, books, members, and loans.',
+        'API de gestion des utilisateurs, auteurs, livres, membres et emprunts.',
       version: '1.0.0',
     },
+    components: {
+      securitySchemes: {
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'JWT',
+        },
+      },
+    },
+    security: [{ bearerAuth: [] }],
     servers: [
       {
         url: 'http://localhost:3000',

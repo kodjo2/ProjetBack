@@ -6,6 +6,9 @@
  */
 
 const userModel = require('../models/userModel');
+const { hashPassword } = require('../utils/passwords');
+
+const userRoles = new Set(['admin', 'librarian']);
 
 /** Valide et convertit un identifiant utilisateur reçu dans l’URL. */
 function parseUserId(value) {
@@ -45,6 +48,25 @@ function getValidatedId(req, res) {
   }
 }
 
+async function prepareUserInput(body, { passwordRequired = false } = {}) {
+  if (Object.hasOwn(body, 'password_hash')) {
+    throw new TypeError('password_hash ne peut pas être fourni par le client.');
+  }
+
+  if (typeof body.role !== 'string' || !userRoles.has(body.role.toLowerCase())) {
+    throw new TypeError('role doit être admin ou librarian.');
+  }
+
+  const user = { ...body, role: body.role.toLowerCase() };
+  delete user.password;
+
+  if (passwordRequired || body.password !== undefined) {
+    user.password_hash = await hashPassword(body.password);
+  }
+
+  return user;
+}
+
 /** Retourne la liste des utilisateurs sans hash de mot de passe. */
 async function getAllUsers(req, res) {
   try {
@@ -74,7 +96,7 @@ async function getUserById(req, res) {
   }
 }
 
-/** Crée un utilisateur à partir des données reçues, incluant le hash déjà calculé. */
+/** Crée un utilisateur après avoir haché le mot de passe fourni. */
 async function createUser(req, res) {
   if (
     !req.body ||
@@ -87,7 +109,8 @@ async function createUser(req, res) {
   }
 
   try {
-    const id = await userModel.createUser(req.body);
+    const user = await prepareUserInput(req.body, { passwordRequired: true });
+    const id = await userModel.createUser(user);
     return res.status(201).json({
       message: 'Utilisateur créé avec succès.',
       id_user: id,
@@ -123,7 +146,8 @@ async function updateUser(req, res) {
       return res.status(404).json({ message: 'Utilisateur introuvable.' });
     }
 
-    const updated = await userModel.updateUser(id, req.body);
+    const user = await prepareUserInput(req.body);
+    const updated = await userModel.updateUser(id, user);
     if (!updated) {
       return res.status(404).json({ message: 'Utilisateur introuvable.' });
     }

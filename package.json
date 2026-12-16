@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node tests/authorModel.test.js && node tests/bookModel.test.js && node tests/memberModel.test.js && node tests/loanModel.test.js && node tests/userModel.test.js"
+    "bootstrap:admin": "node scripts/bootstrapAdmin.js",
+    "test": "node tests/authorModel.test.js && node tests/bookModel.test.js && node tests/memberModel.test.js && node tests/loanModel.test.js && node tests/userModel.test.js && node tests/authApi.test.js"
   },
   "repository": {
     "type": "git",
@@ -28,6 +29,7 @@
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
     "mysql2": "^3.24.6",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1"

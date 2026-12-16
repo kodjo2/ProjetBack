@@ -57,8 +57,11 @@
 
 const express = require('express');
 const authorController = require('../controllers/authorController');
+const { requireAuth, requireRoles } = require('../middlewares/authMiddleware');
 
 const router = express.Router();
+
+router.use(requireAuth, requireRoles('admin', 'librarian'));
 
 /**
  * @openapi
