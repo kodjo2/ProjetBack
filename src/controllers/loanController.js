@@ -23,6 +23,10 @@ function respondWithError(res, error, action) {
     return res.status(400).json({ message: error.message });
   }
 
+  if (error?.code === 'ACTIVE_LOAN_EXISTS') {
+    return res.status(409).json({ message: error.message });
+  }
+
   console.error(`Erreur lors de ${action}:`, error);
   return res.status(500).json({ message: 'Erreur interne du serveur.' });
 }
@@ -83,7 +87,19 @@ async function createLoan(req, res) {
   }
 
   try {
-    const id = await loanModel.createLoan(req.body);
+    if (
+      Object.hasOwn(req.body, 'id_user') &&
+      req.body.id_user !== req.authenticatedUser.id_user
+    ) {
+      return res.status(403).json({
+        message: 'Vous ne pouvez pas attribuer cet emprunt à un autre utilisateur.',
+      });
+    }
+
+    const id = await loanModel.createLoan({
+      ...req.body,
+      id_user: req.authenticatedUser.id_user,
+    });
     return res.status(201).json({
       message: 'Emprunt créé avec succès.',
       id_loan: id,
@@ -119,7 +135,26 @@ async function updateLoan(req, res) {
       return res.status(404).json({ message: 'Emprunt introuvable.' });
     }
 
-    const updated = await loanModel.updateLoan(id, req.body);
+    if (Object.hasOwn(req.body, 'return_date')) {
+      return res.status(400).json({
+        message: 'Utilisez la route de retour pour modifier la date de retour.',
+      });
+    }
+
+    if (
+      Object.hasOwn(req.body, 'id_user') &&
+      req.body.id_user !== existingLoan.id_user
+    ) {
+      return res.status(403).json({
+        message: 'L’utilisateur responsable d’un emprunt ne peut pas être modifié.',
+      });
+    }
+
+    const updated = await loanModel.updateLoan(id, {
+      ...existingLoan,
+      ...req.body,
+      id_user: existingLoan.id_user,
+    });
     return res.status(200).json({
       message: updated
         ? 'Emprunt mis à jour avec succès.'
@@ -146,9 +181,20 @@ async function returnLoan(req, res) {
       return res.status(404).json({ message: 'Emprunt introuvable.' });
     }
 
+    if (
+      existingLoan.return_date !== null ||
+      existingLoan.status.trim().toLowerCase() === 'returned'
+    ) {
+      return res.status(409).json({
+        message: 'Cet emprunt a déjà été retourné.',
+      });
+    }
+
     const returned = await loanModel.returnLoan(id);
     if (!returned) {
-      return res.status(404).json({ message: 'Emprunt introuvable.' });
+      return res.status(409).json({
+        message: 'Cet emprunt a déjà été retourné.',
+      });
     }
 
     return res.status(200).json({ message: 'Retour enregistré avec succès.' });
@@ -165,6 +211,17 @@ async function deleteLoan(req, res) {
   }
 
   try {
+    const existingLoan = await loanModel.getLoanById(id);
+    if (existingLoan === null) {
+      return res.status(404).json({ message: 'Emprunt introuvable.' });
+    }
+
+    if (existingLoan.return_date === null) {
+      return res.status(409).json({
+        message: 'Un emprunt doit être retourné avant de pouvoir être supprimé.',
+      });
+    }
+
     const deleted = await loanModel.deleteLoan(id);
     if (!deleted) {
       return res.status(404).json({ message: 'Emprunt introuvable.' });

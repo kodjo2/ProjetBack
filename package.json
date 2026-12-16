@@ -33,5 +33,10 @@
     "mysql2": "^3.24.6",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1"
+  },
+  "overrides": {
+    "swagger-jsdoc": {
+      "glob": "14.0.6"
+    }
   }
 }

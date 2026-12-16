@@ -25,9 +25,12 @@ async function main() {
   const failures = [];
   let authorId;
   let bookId;
+  let secondBookId;
   let memberId;
   let userId;
   let loanId;
+  let secondLoanId;
+  let reborrowedLoanIds = [];
   const marker = randomUUID().replaceAll('-', '').slice(0, 20);
 
   async function runTest(name, action) {
@@ -88,6 +91,17 @@ async function main() {
         assert.ok(Number.isInteger(bookId) && bookId > 0);
       });
 
+      await runTest('création du second livre de référence', async () => {
+        assert.ok(authorId);
+        secondBookId = await books.createBook({
+          title: `Loan test second ${marker}`,
+          isbn: `${marker.slice(0, 18)}B`,
+          inventory_code: `LOAN2-${marker}`,
+          id_author: authorId,
+        });
+        assert.ok(Number.isInteger(secondBookId) && secondBookId > 0);
+      });
+
       await runTest('création du membre de référence', async () => {
         memberId = await members.createMember({
           first_name: `Loan${marker}`,
@@ -136,6 +150,39 @@ async function main() {
         assert.equal(loan.id_user, userId);
       });
 
+      await runTest('un livre déjà emprunté refuse un nouvel emprunt', async () => {
+        await assert.rejects(
+          () => createLoan(makeValidLoan()),
+          (error) => error.code === 'ACTIVE_LOAN_EXISTS',
+        );
+      });
+
+      await runTest('deleteLoan refuse un emprunt non clôturé', async () => {
+        assert.ok(loanId);
+        assert.equal(await deleteLoan(loanId), false);
+      });
+
+      await runTest('création d’un emprunt actif pour un autre livre', async () => {
+        assert.ok(secondBookId);
+        secondLoanId = await createLoan({
+          ...makeValidLoan(),
+          id_book: secondBookId,
+        });
+        assert.ok(Number.isInteger(secondLoanId) && secondLoanId > 0);
+      });
+
+      await runTest('updateLoan refuse un livre déjà emprunté', async () => {
+        assert.ok(loanId);
+        assert.ok(secondBookId);
+        await assert.rejects(
+          () => updateLoan(loanId, {
+            ...makeValidLoan(),
+            id_book: secondBookId,
+          }),
+          (error) => error.code === 'ACTIVE_LOAN_EXISTS',
+        );
+      });
+
       await runTest('updateLoan modifie l’emprunt et recalcule due_date', async () => {
         assert.ok(loanId);
         assert.equal(
@@ -162,6 +209,100 @@ async function main() {
         );
         assert.equal(formatSqlDate(loan.return_date), formatSqlDate(rows[0].today));
         assert.equal(loan.status, 'Returned');
+      });
+
+      await runTest('returnLoan refuse un deuxième retour', async () => {
+        assert.ok(loanId);
+        assert.equal(await returnLoan(loanId), false);
+      });
+
+      await runTest('un livre peut être réemprunté après un retour effectif', async () => {
+        const originalGetConnection = pool.getConnection;
+        const acquiredConnections = [];
+        let releaseBarrier;
+        const connectionsAcquired = new Promise((resolve) => {
+          releaseBarrier = resolve;
+        });
+
+        pool.getConnection = async function (...args) {
+          const connection = await originalGetConnection.apply(this, args);
+          acquiredConnections.push(connection);
+          if (acquiredConnections.length === 2) {
+            releaseBarrier();
+          }
+          await connectionsAcquired;
+          return connection;
+        };
+
+        try {
+          const attempts = await Promise.allSettled([
+            createLoan(makeValidLoan()),
+            createLoan(makeValidLoan()),
+          ]);
+          const created = attempts.filter((result) => result.status === 'fulfilled');
+          const conflicts = attempts.filter((result) => result.status === 'rejected');
+          reborrowedLoanIds = created.map((result) => result.value);
+
+          assert.equal(acquiredConnections.length, 2);
+          assert.notStrictEqual(acquiredConnections[0], acquiredConnections[1]);
+          assert.equal(created.length, 1);
+          assert.equal(conflicts.length, 1);
+          assert.equal(conflicts[0].reason.code, 'ACTIVE_LOAN_EXISTS');
+        } finally {
+          pool.getConnection = originalGetConnection;
+        }
+      });
+
+      await runTest('un rollback échoué détruit la connexion et conserve les erreurs', async () => {
+        const originalGetConnection = pool.getConnection;
+        const queryError = new Error('Échec de la requête.');
+        const rollbackError = new Error('Échec du rollback.');
+        const connectionCalls = [];
+        let queryCount = 0;
+
+        pool.getConnection = async () => ({
+          beginTransaction: async () => {},
+          execute: async () => {
+            queryCount += 1;
+            if (queryCount === 1) {
+              return [[], []];
+            }
+            throw queryError;
+          },
+          rollback: async () => {
+            connectionCalls.push('rollback');
+            throw rollbackError;
+          },
+          destroy: () => connectionCalls.push('destroy'),
+          release: () => connectionCalls.push('release'),
+        });
+
+        try {
+          await assert.rejects(
+            () => createLoan(makeValidLoan()),
+            (error) => {
+              assert.ok(error instanceof AggregateError);
+              assert.deepEqual(error.errors, [queryError, rollbackError]);
+              return true;
+            },
+          );
+          assert.deepEqual(connectionCalls, ['rollback', 'destroy']);
+        } finally {
+          pool.getConnection = originalGetConnection;
+        }
+      });
+
+      await runTest('updateLoan refuse un état de retour incohérent', async () => {
+        assert.ok(loanId);
+        await assert.rejects(
+          () => updateLoan(loanId, {
+            ...makeValidLoan(),
+            status: 'Returned',
+            return_date: null,
+          }),
+          (error) =>
+            error instanceof TypeError && /return_date et status/.test(error.message),
+        );
       });
 
       await runTest('deleteLoan supprime l’emprunt', async () => {
@@ -221,18 +362,37 @@ async function main() {
             error instanceof TypeError && /status/.test(error.message),
         );
       });
+
+      await runTest('createLoan refuse un emprunt déjà retourné', async () => {
+        await assert.rejects(
+          () => createLoan({ ...makeValidLoan(), status: 'Returned' }),
+          (error) =>
+            error instanceof TypeError && /déjà retourné/.test(error.message),
+        );
+      });
     }
   } finally {
-    if (loanId !== undefined) {
+    for (const [id, label] of [
+      [loanId, 'nettoyage de l’emprunt de test'],
+      [secondLoanId, 'nettoyage du second emprunt de test'],
+      ...reborrowedLoanIds.map((id) => [id, 'nettoyage du réemprunt de test']),
+    ]) {
+      if (id === undefined) {
+        continue;
+      }
+
       try {
-        const loan = await getLoanById(loanId);
+        const loan = await getLoanById(id);
         if (loan !== null) {
-          await deleteLoan(loanId);
+          if (loan.return_date === null) {
+            await returnLoan(id);
+          }
+          assert.equal(await deleteLoan(id), true);
         }
-        console.log('PASS - nettoyage de l’emprunt de test');
+        console.log(`PASS - ${label}`);
       } catch (error) {
-        failures.push({ name: 'nettoyage de l’emprunt de test', error });
-        console.error(`FAIL - nettoyage de l’emprunt de test: ${error.message}`);
+        failures.push({ name: label, error });
+        console.error(`FAIL - ${label}: ${error.message}`);
       }
     }
 
@@ -259,6 +419,19 @@ async function main() {
       } catch (error) {
         failures.push({ name: 'nettoyage du livre de test', error });
         console.error(`FAIL - nettoyage du livre de test: ${error.message}`);
+      }
+    }
+
+    if (secondBookId !== undefined) {
+      try {
+        const book = await books.getBookById(secondBookId);
+        if (book !== null) {
+          await books.deleteBook(secondBookId);
+        }
+        console.log('PASS - nettoyage du second livre de test');
+      } catch (error) {
+        failures.push({ name: 'nettoyage du second livre de test', error });
+        console.error(`FAIL - nettoyage du second livre de test: ${error.message}`);
       }
     }
 

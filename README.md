@@ -36,6 +36,10 @@ Pour créer le premier administrateur, renseigner temporairement `BOOTSTRAP_ADMI
 
 Un administrateur crée les comptes suivants avec `POST /api/users`. Le corps contient `first_name`, `last_name`, `email`, `password`, `role` et `status`; le mot de passe est haché par l'API avant stockage. Ne jamais envoyer de `password_hash`.
 
+## Règles des emprunts
+
+L'échéance est calculée 14 jours après la date d'emprunt. Un livre ne peut avoir qu'un emprunt non retourné à la fois; un nouvel emprunt est possible après l'enregistrement effectif du retour avec `PATCH /api/loans/{id}/return`. Un emprunt actif ne peut pas être supprimé. L'utilisateur responsable est toujours celui du jeton authentifié.
+
 ## Tests
 
 `npm test` exécute les tests des modèles et les tests HTTP d'authentification/autorisation. Ils nécessitent une base MySQL `library_manager` configurée dans `.env`.

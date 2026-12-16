@@ -237,11 +237,41 @@ async function main() {
           status: 'Borrowed',
           id_member: memberId,
           id_book: bookId,
-          id_user: librarianId,
+          id_user: adminId,
         },
       });
-      assert.equal(loanCreated.status, 201);
-      loanId = loanCreated.body.id_loan;
+      assert.equal(loanCreated.status, 403);
+
+      const attributedLoan = await request('/api/loans', {
+        method: 'POST',
+        token: librarianToken,
+        body: {
+          loan_date: '2026-02-01',
+          status: 'Borrowed',
+          id_member: memberId,
+          id_book: bookId,
+        },
+      });
+      assert.equal(attributedLoan.status, 201);
+      loanId = attributedLoan.body.id_loan;
+
+      const duplicateActiveLoan = await request('/api/loans', {
+        method: 'POST',
+        token: librarianToken,
+        body: {
+          loan_date: '2026-02-01',
+          status: 'Borrowed',
+          id_member: memberId,
+          id_book: bookId,
+        },
+      });
+      assert.equal(duplicateActiveLoan.status, 409);
+
+      const deleteActiveLoan = await request(`/api/loans/${loanId}`, {
+        method: 'DELETE',
+        token: librarianToken,
+      });
+      assert.equal(deleteActiveLoan.status, 409);
 
       const loansListed = await request('/api/loans', {
         token: librarianToken,
@@ -254,6 +284,20 @@ async function main() {
       });
       assert.equal(loanRead.status, 200);
       assert.equal(loanRead.body.loan.due_date.slice(0, 10), '2026-02-15');
+      assert.equal(loanRead.body.loan.id_user, librarianId);
+
+      const forgedAttribution = await request(`/api/loans/${loanId}`, {
+        method: 'PUT',
+        token: librarianToken,
+        body: {
+          loan_date: '2026-02-02',
+          status: 'Borrowed',
+          id_member: memberId,
+          id_book: bookId,
+          id_user: adminId,
+        },
+      });
+      assert.equal(forgedAttribution.status, 403);
 
       const loanUpdated = await request(`/api/loans/${loanId}`, {
         method: 'PUT',
@@ -263,20 +307,63 @@ async function main() {
           status: 'Borrowed',
           id_member: memberId,
           id_book: bookId,
-          id_user: librarianId,
         },
       });
       assert.equal(loanUpdated.status, 200);
+
+      const inconsistentStatusUpdate = await request(`/api/loans/${loanId}`, {
+        method: 'PUT',
+        token: librarianToken,
+        body: {
+          loan_date: '2026-02-02',
+          status: 'Returned',
+          id_member: memberId,
+          id_book: bookId,
+        },
+      });
+      assert.equal(inconsistentStatusUpdate.status, 400);
+
+      const returnDateUpdate = await request(`/api/loans/${loanId}`, {
+        method: 'PUT',
+        token: librarianToken,
+        body: {
+          loan_date: '2026-02-02',
+          status: 'Returned',
+          id_member: memberId,
+          id_book: bookId,
+          return_date: '2026-02-03',
+        },
+      });
+      assert.equal(returnDateUpdate.status, 400);
 
       const loanReturned = await request(`/api/loans/${loanId}/return`, {
         method: 'PATCH',
         token: librarianToken,
       });
       assert.equal(loanReturned.status, 200);
+      const duplicateReturn = await request(`/api/loans/${loanId}/return`, {
+        method: 'PATCH',
+        token: librarianToken,
+      });
+      assert.equal(duplicateReturn.status, 409);
+
+      const reopenReturnedLoan = await request(`/api/loans/${loanId}`, {
+        method: 'PUT',
+        token: librarianToken,
+        body: {
+          loan_date: '2026-02-02',
+          status: 'Borrowed',
+          id_member: memberId,
+          id_book: bookId,
+        },
+      });
+      assert.equal(reopenReturnedLoan.status, 400);
+
       const returnedLoan = await request(`/api/loans/${loanId}`, {
         token: librarianToken,
       });
       assert.equal(returnedLoan.body.loan.status, 'Returned');
+      assert.equal(returnedLoan.body.loan.id_user, librarianId);
 
       const loanDeleted = await request(`/api/loans/${loanId}`, {
         method: 'DELETE',

@@ -52,7 +52,6 @@
  *         - status
  *         - id_member
  *         - id_book
- *         - id_user
  *       properties:
  *         loan_date:
  *           type: string
@@ -68,19 +67,11 @@
  *           type: integer
  *           minimum: 1
  *           description: ID of an existing book.
- *         id_user:
- *           type: integer
- *           minimum: 1
- *           description: ID of an existing user.
  *     LoanUpdateInput:
  *       allOf:
  *         - $ref: '#/components/schemas/LoanInput'
  *         - type: object
- *           properties:
- *             return_date:
- *               type: string
- *               format: date
- *               nullable: true
+ *           description: id_user is assigned at creation and cannot be changed. Use the return endpoint to record a return.
  */
 
 const express = require('express');
@@ -174,6 +165,7 @@ router.get('/:id', loanController.getLoanById);
  * /api/loans:
  *   post:
  *     summary: Create a loan
+ *     description: id_user is taken from the authenticated user and cannot be supplied by the client.
  *     tags:
  *       - Loans
  *     requestBody:
@@ -199,6 +191,18 @@ router.get('/:id', loanController.getLoanById);
  *                   type: integer
  *       '400':
  *         description: The request body or required loan fields are invalid.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ApiError'
+ *       '403':
+ *         description: The authenticated user cannot be assigned to this loan.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ApiError'
+ *       '409':
+ *         description: The book already has an active loan.
  *         content:
  *           application/json:
  *             schema:
@@ -257,6 +261,18 @@ router.post('/', loanController.createLoan);
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/ApiError'
+ *       '409':
+ *         description: The target book already has an active loan.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ApiError'
+ *       '403':
+ *         description: The loan attribution cannot be changed.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ApiError'
  *       '500':
  *         description: Internal server or database error.
  *         content:
@@ -306,6 +322,12 @@ router.put('/:id', loanController.updateLoan);
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/ApiError'
+ *       '409':
+ *         description: Loan has already been returned.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ApiError'
  *       '500':
  *         description: Internal server or database error.
  *         content:
@@ -350,6 +372,12 @@ router.patch('/:id/return', loanController.returnLoan);
  *               $ref: '#/components/schemas/ApiError'
  *       '404':
  *         description: Loan not found.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ApiError'
+ *       '409':
+ *         description: An active loan must be returned before deletion.
  *         content:
  *           application/json:
  *             schema:
