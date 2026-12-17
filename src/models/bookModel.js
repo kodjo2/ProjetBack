@@ -5,6 +5,14 @@ function validateBook(book) {
     throw new TypeError('title doit être une chaîne de caractères non vide.');
   }
 
+  if (
+    typeof book.inventory_code !== 'string' ||
+    book.inventory_code.trim() === '' ||
+    book.inventory_code.trim().length > 50
+  ) {
+    throw new TypeError('inventory_code doit être une chaîne non vide de 50 caractères maximum.');
+  }
+
   if (!Number.isInteger(book.id_author) || book.id_author <= 0) {
     throw new TypeError('id_author doit être un entier positif.');
   }
@@ -12,6 +20,35 @@ function validateBook(book) {
 
 async function getAllBooks() {
   const [rows] = await pool.execute('SELECT * FROM BOOK');
+  return rows;
+}
+
+async function searchBooks(searchTerm) {
+  if (typeof searchTerm !== 'string' || searchTerm.trim() === '') {
+    throw new TypeError('q doit être une chaîne non vide.');
+  }
+
+  const searchPattern = `%${searchTerm.trim()}%`;
+  const [rows] = await pool.execute(
+    `SELECT * FROM BOOK
+     WHERE title LIKE ? OR isbn LIKE ?`,
+    [searchPattern, searchPattern],
+  );
+  return rows;
+}
+
+async function getAvailableBooks() {
+  const [rows] = await pool.execute(
+    `SELECT b.*
+     FROM BOOK b
+     WHERE NOT EXISTS (
+       SELECT 1
+       FROM LOAN l
+       WHERE l.id_book = b.id_book
+         AND l.return_date IS NULL
+         AND LOWER(l.status) <> 'returned'
+     )`,
+  );
   return rows;
 }
 
@@ -32,7 +69,7 @@ async function createBook(book) {
     [
       book.title.trim(),
       book.isbn ?? null,
-      book.inventory_code ?? null,
+      book.inventory_code.trim(),
       book.publication_date ?? null,
       book.category ?? null,
       book.id_author,
@@ -51,7 +88,7 @@ async function updateBook(id, book) {
     [
       book.title.trim(),
       book.isbn ?? null,
-      book.inventory_code ?? null,
+      book.inventory_code.trim(),
       book.publication_date ?? null,
       book.category ?? null,
       book.id_author,
@@ -71,6 +108,8 @@ async function deleteBook(id) {
 
 module.exports = {
   getAllBooks,
+  searchBooks,
+  getAvailableBooks,
   getBookById,
   createBook,
   updateBook,

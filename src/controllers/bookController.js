@@ -23,6 +23,18 @@ function respondWithError(res, error, action) {
     return res.status(400).json({ message: error.message });
   }
 
+  if (error?.code === 'ER_DUP_ENTRY') {
+    return res.status(409).json({ message: 'Un livre avec cet inventory_code existe déjà.' });
+  }
+
+  if (error?.code === 'ER_ROW_IS_REFERENCED_2') {
+    return res.status(409).json({ message: 'Ce livre est référencé par un historique d’emprunt.' });
+  }
+
+  if (error?.code === 'ER_NO_REFERENCED_ROW_2') {
+    return res.status(404).json({ message: 'Auteur introuvable.' });
+  }
+
   console.error(`Erreur lors de ${action}:`, error);
   return res.status(500).json({ message: 'Erreur interne du serveur.' });
 }
@@ -48,6 +60,24 @@ async function getAllBooks(req, res) {
     return res.status(200).json({ books });
   } catch (error) {
     return respondWithError(res, error, 'récupérer les livres');
+  }
+}
+
+async function searchBooks(req, res) {
+  try {
+    const books = await bookModel.searchBooks(req.query?.q);
+    return res.status(200).json({ books });
+  } catch (error) {
+    return respondWithError(res, error, 'rechercher les livres');
+  }
+}
+
+async function getAvailableBooks(req, res) {
+  try {
+    const books = await bookModel.getAvailableBooks();
+    return res.status(200).json({ books });
+  } catch (error) {
+    return respondWithError(res, error, 'récupérer les livres disponibles');
   }
 }
 
@@ -151,6 +181,8 @@ async function deleteBook(req, res) {
 
 module.exports = {
   getAllBooks,
+  searchBooks,
+  getAvailableBooks,
   getBookById,
   createBook,
   updateBook,

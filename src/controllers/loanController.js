@@ -27,6 +27,18 @@ function respondWithError(res, error, action) {
     return res.status(409).json({ message: error.message });
   }
 
+  if (error?.code === 'MEMBER_INACTIVE' || error?.code === 'LOAN_DELETION_DISABLED') {
+    return res.status(409).json({ message: error.message });
+  }
+
+  if (
+    error?.code === 'MEMBER_NOT_FOUND' ||
+    error?.code === 'BOOK_NOT_FOUND' ||
+    error?.code === 'ER_NO_REFERENCED_ROW_2'
+  ) {
+    return res.status(404).json({ message: 'Membre ou livre introuvable.' });
+  }
+
   console.error(`Erreur lors de ${action}:`, error);
   return res.status(500).json({ message: 'Erreur interne du serveur.' });
 }
@@ -52,6 +64,24 @@ async function getAllLoans(req, res) {
     return res.status(200).json({ loans });
   } catch (error) {
     return respondWithError(res, error, 'récupérer les emprunts');
+  }
+}
+
+async function getActiveLoans(req, res) {
+  try {
+    const loans = await loanModel.getActiveLoans();
+    return res.status(200).json({ loans });
+  } catch (error) {
+    return respondWithError(res, error, 'récupérer les emprunts en cours');
+  }
+}
+
+async function getOverdueLoans(req, res) {
+  try {
+    const loans = await loanModel.getOverdueLoans();
+    return res.status(200).json({ loans });
+  } catch (error) {
+    return respondWithError(res, error, 'récupérer les emprunts en retard');
   }
 }
 
@@ -87,6 +117,16 @@ async function createLoan(req, res) {
   }
 
   try {
+    if (
+      ['loan_date', 'due_date', 'return_date'].some((field) =>
+        Object.hasOwn(req.body, field),
+      )
+    ) {
+      return res.status(400).json({
+        message: 'Les dates d’emprunt et de retour sont gérées par le serveur.',
+      });
+    }
+
     if (
       Object.hasOwn(req.body, 'id_user') &&
       req.body.id_user !== req.authenticatedUser.id_user
@@ -135,9 +175,13 @@ async function updateLoan(req, res) {
       return res.status(404).json({ message: 'Emprunt introuvable.' });
     }
 
-    if (Object.hasOwn(req.body, 'return_date')) {
+    if (
+      ['loan_date', 'due_date', 'return_date'].some((field) =>
+        Object.hasOwn(req.body, field),
+      )
+    ) {
       return res.status(400).json({
-        message: 'Utilisez la route de retour pour modifier la date de retour.',
+        message: 'Les dates d’emprunt et de retour ne peuvent pas être modifiées directement.',
       });
     }
 
@@ -235,6 +279,8 @@ async function deleteLoan(req, res) {
 
 module.exports = {
   getAllLoans,
+  getActiveLoans,
+  getOverdueLoans,
   getLoanById,
   createLoan,
   updateLoan,

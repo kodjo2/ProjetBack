@@ -31,6 +31,7 @@ async function main() {
   let loanId;
   let secondLoanId;
   let reborrowedLoanIds = [];
+  let initialLoanDates;
   const marker = randomUUID().replaceAll('-', '').slice(0, 20);
 
   async function runTest(name, action) {
@@ -50,7 +51,6 @@ async function main() {
     assert.ok(Number.isInteger(bookId) && bookId > 0);
     assert.ok(Number.isInteger(userId) && userId > 0);
     return {
-      loan_date: '2024-02-20',
       status: ' Borrowed ',
       id_member: memberId,
       id_book: bookId,
@@ -131,12 +131,23 @@ async function main() {
       });
 
       await runTest('createLoan calcule due_date à 14 jours', async () => {
-        loanId = await createLoan(makeValidLoan());
+        loanId = await createLoan({
+          ...makeValidLoan(),
+          loan_date: '2024-02-20',
+        });
         assert.ok(Number.isInteger(loanId) && loanId > 0);
 
         const loan = await getLoanById(loanId);
-        assert.equal(formatSqlDate(loan.loan_date), '2024-02-20');
-        assert.equal(formatSqlDate(loan.due_date), '2024-03-05');
+        const [dates] = await pool.execute(
+          `SELECT CURRENT_DATE AS loan_date,
+                  DATE_ADD(CURRENT_DATE, INTERVAL 14 DAY) AS due_date`,
+        );
+        initialLoanDates = {
+          loan_date: formatSqlDate(dates[0].loan_date),
+          due_date: formatSqlDate(dates[0].due_date),
+        };
+        assert.equal(formatSqlDate(loan.loan_date), initialLoanDates.loan_date);
+        assert.equal(formatSqlDate(loan.due_date), initialLoanDates.due_date);
         assert.equal(loan.status, 'Borrowed');
         assert.equal(loan.return_date, null);
       });
@@ -159,7 +170,10 @@ async function main() {
 
       await runTest('deleteLoan refuse un emprunt non clôturé', async () => {
         assert.ok(loanId);
-        assert.equal(await deleteLoan(loanId), false);
+        await assert.rejects(
+          () => deleteLoan(loanId),
+          (error) => error.code === 'LOAN_DELETION_DISABLED',
+        );
       });
 
       await runTest('création d’un emprunt actif pour un autre livre', async () => {
@@ -183,19 +197,19 @@ async function main() {
         );
       });
 
-      await runTest('updateLoan modifie l’emprunt et recalcule due_date', async () => {
+      await runTest('updateLoan modifie l’emprunt sans modifier ses dates', async () => {
         assert.ok(loanId);
         assert.equal(
           await updateLoan(loanId, {
             ...makeValidLoan(),
-            loan_date: '2024-03-20',
             status: 'Renewed',
           }),
           true,
         );
 
         const loan = await getLoanById(loanId);
-        assert.equal(formatSqlDate(loan.due_date), '2024-04-03');
+        assert.equal(formatSqlDate(loan.loan_date), initialLoanDates.loan_date);
+        assert.equal(formatSqlDate(loan.due_date), initialLoanDates.due_date);
         assert.equal(loan.status, 'Renewed');
       });
 
@@ -214,6 +228,21 @@ async function main() {
       await runTest('returnLoan refuse un deuxième retour', async () => {
         assert.ok(loanId);
         assert.equal(await returnLoan(loanId), false);
+      });
+
+      await runTest('createLoan refuse un membre inactif', async () => {
+        const member = await members.getMemberById(memberId);
+        assert.ok(member);
+
+        try {
+          await members.updateMember(memberId, { ...member, status: 'Inactive' });
+          await assert.rejects(
+            () => createLoan(makeValidLoan()),
+            (error) => error.code === 'MEMBER_INACTIVE',
+          );
+        } finally {
+          await members.updateMember(memberId, { ...member, status: 'Active' });
+        }
       });
 
       await runTest('un livre peut être réemprunté après un retour effectif', async () => {
@@ -265,7 +294,13 @@ async function main() {
           execute: async () => {
             queryCount += 1;
             if (queryCount === 1) {
+              return [[{ id_book: bookId }], []];
+            }
+            if (queryCount === 2) {
               return [[], []];
+            }
+            if (queryCount === 3) {
+              return [[{ status: 'Active' }], []];
             }
             throw queryError;
           },
@@ -305,30 +340,15 @@ async function main() {
         );
       });
 
-      await runTest('deleteLoan supprime l’emprunt', async () => {
+      await runTest('deleteLoan conserve l’historique d’un emprunt retourné', async () => {
         assert.ok(loanId);
-        assert.equal(await deleteLoan(loanId), true);
-      });
-
-      await runTest('getLoanById retourne null après suppression', async () => {
-        assert.ok(loanId);
-        assert.equal(await getLoanById(loanId), null);
-      });
-
-      await runTest('createLoan rejette une date calendaire invalide', async () => {
         await assert.rejects(
-          () => createLoan({ ...makeValidLoan(), loan_date: '2026-02-30' }),
-          (error) =>
-            error instanceof TypeError && /loan_date/.test(error.message),
+          () => deleteLoan(loanId),
+          (error) => error.code === 'LOAN_DELETION_DISABLED',
         );
-      });
-
-      await runTest('createLoan rejette un format de date invalide', async () => {
-        await assert.rejects(
-          () => createLoan({ ...makeValidLoan(), loan_date: '2026/02/28' }),
-          (error) =>
-            error instanceof TypeError && /loan_date/.test(error.message),
-        );
+        const loan = await getLoanById(loanId);
+        assert.ok(loan);
+        assert.equal(loan.status, 'Returned');
       });
 
       await runTest('createLoan rejette un id_member invalide', async () => {
@@ -382,13 +402,13 @@ async function main() {
       }
 
       try {
-        const loan = await getLoanById(id);
-        if (loan !== null) {
-          if (loan.return_date === null) {
-            await returnLoan(id);
-          }
-          assert.equal(await deleteLoan(id), true);
-        }
+        // Teardown removes only this fixture; application logic keeps loan history.
+        const [result] = await pool.execute(
+          `DELETE FROM LOAN
+           WHERE id_loan = ? AND id_member = ? AND id_book IN (?, ?) AND id_user = ?`,
+          [id, memberId, bookId, secondBookId, userId],
+        );
+        assert.equal(result.affectedRows, 1);
         console.log(`PASS - ${label}`);
       } catch (error) {
         failures.push({ name: label, error });

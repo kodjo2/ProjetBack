@@ -119,6 +119,7 @@ async function main() {
           () =>
             createBook({
               title: 'Valid test title',
+              inventory_code: 'TEST-INVALID-AUTHOR',
               id_author: 0,
             }),
           (error) =>

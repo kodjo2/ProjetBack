@@ -14,6 +14,7 @@
  *       required:
  *         - id_book
  *         - title
+ *         - inventory_code
  *         - id_author
  *       properties:
  *         id_book:
@@ -25,7 +26,6 @@
  *           nullable: true
  *         inventory_code:
  *           type: string
- *           nullable: true
  *         publication_date:
  *           type: string
  *           format: date
@@ -40,6 +40,7 @@
  *       type: object
  *       required:
  *         - title
+ *         - inventory_code
  *         - id_author
  *       properties:
  *         title:
@@ -49,7 +50,8 @@
  *           nullable: true
  *         inventory_code:
  *           type: string
- *           nullable: true
+ *           minLength: 1
+ *           maxLength: 50
  *         publication_date:
  *           type: string
  *           format: date
@@ -107,6 +109,65 @@ router.use(requireAuth, requireRoles('admin', 'librarian'));
  *               $ref: '#/components/schemas/ApiError'
  */
 router.get('/', bookController.getAllBooks);
+
+/**
+ * @openapi
+ * /api/books/search:
+ *   get:
+ *     summary: Search books by title or ISBN
+ *     tags:
+ *       - Books
+ *     parameters:
+ *       - name: q
+ *         in: query
+ *         required: true
+ *         description: Search term matched against title and ISBN.
+ *         schema:
+ *           type: string
+ *           minLength: 1
+ *     responses:
+ *       '200':
+ *         description: Matching books returned successfully.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 books:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Book'
+ *       '400':
+ *         description: Search term is missing or empty.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ApiError'
+ */
+router.get('/search', bookController.searchBooks);
+
+/**
+ * @openapi
+ * /api/books/available:
+ *   get:
+ *     summary: List available books
+ *     description: Excludes books with an active, unreturned loan.
+ *     tags:
+ *       - Books
+ *     responses:
+ *       '200':
+ *         description: Available books returned successfully.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 books:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Book'
+ */
+router.get('/available', bookController.getAvailableBooks);
 
 /**
  * @openapi

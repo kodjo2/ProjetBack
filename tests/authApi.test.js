@@ -5,7 +5,6 @@ const { randomUUID } = require('node:crypto');
 const { pool, testConnection } = require('../src/config/database');
 const authors = require('../src/models/authorModel');
 const books = require('../src/models/bookModel');
-const loans = require('../src/models/loanModel');
 const members = require('../src/models/memberModel');
 const userModel = require('../src/models/userModel');
 const { app } = require('../src/server');
@@ -177,7 +176,11 @@ async function main() {
       const bookCreated = await request('/api/books', {
         method: 'POST',
         token: librarianToken,
-        body: { title: `API book ${marker}`, id_author: authorId },
+        body: {
+          title: `API book ${marker}`,
+          inventory_code: `API-${marker}`,
+          id_author: authorId,
+        },
       });
       assert.equal(bookCreated.status, 201);
       bookId = bookCreated.body.id_book;
@@ -189,7 +192,11 @@ async function main() {
       const bookUpdated = await request(`/api/books/${bookId}`, {
         method: 'PUT',
         token: librarianToken,
-        body: { title: `API book updated ${marker}`, id_author: authorId },
+        body: {
+          title: `API book updated ${marker}`,
+          inventory_code: `API-${marker}`,
+          id_author: authorId,
+        },
       });
       assert.equal(bookUpdated.status, 200);
       const bookRead = await request(`/api/books/${bookId}`, {
@@ -233,7 +240,6 @@ async function main() {
         method: 'POST',
         token: librarianToken,
         body: {
-          loan_date: '2026-02-01',
           status: 'Borrowed',
           id_member: memberId,
           id_book: bookId,
@@ -246,7 +252,6 @@ async function main() {
         method: 'POST',
         token: librarianToken,
         body: {
-          loan_date: '2026-02-01',
           status: 'Borrowed',
           id_member: memberId,
           id_book: bookId,
@@ -255,11 +260,22 @@ async function main() {
       assert.equal(attributedLoan.status, 201);
       loanId = attributedLoan.body.id_loan;
 
-      const duplicateActiveLoan = await request('/api/loans', {
+      const clientManagedDate = await request('/api/loans', {
         method: 'POST',
         token: librarianToken,
         body: {
           loan_date: '2026-02-01',
+          status: 'Borrowed',
+          id_member: memberId,
+          id_book: bookId,
+        },
+      });
+      assert.equal(clientManagedDate.status, 400);
+
+      const duplicateActiveLoan = await request('/api/loans', {
+        method: 'POST',
+        token: librarianToken,
+        body: {
           status: 'Borrowed',
           id_member: memberId,
           id_book: bookId,
@@ -283,14 +299,36 @@ async function main() {
         token: librarianToken,
       });
       assert.equal(loanRead.status, 200);
-      assert.equal(loanRead.body.loan.due_date.slice(0, 10), '2026-02-15');
+      const [expectedDates] = await pool.execute(
+        `SELECT CURRENT_DATE AS loan_date,
+                DATE_ADD(CURRENT_DATE, INTERVAL 14 DAY) AS due_date`,
+      );
+      assert.equal(
+        loanRead.body.loan.loan_date.slice(0, 10),
+        expectedDates[0].loan_date,
+      );
+      assert.equal(
+        loanRead.body.loan.due_date.slice(0, 10),
+        expectedDates[0].due_date,
+      );
       assert.equal(loanRead.body.loan.id_user, librarianId);
+
+      const clientManagedDateUpdate = await request(`/api/loans/${loanId}`, {
+        method: 'PUT',
+        token: librarianToken,
+        body: {
+          loan_date: '2026-02-02',
+          status: 'Borrowed',
+          id_member: memberId,
+          id_book: bookId,
+        },
+      });
+      assert.equal(clientManagedDateUpdate.status, 400);
 
       const forgedAttribution = await request(`/api/loans/${loanId}`, {
         method: 'PUT',
         token: librarianToken,
         body: {
-          loan_date: '2026-02-02',
           status: 'Borrowed',
           id_member: memberId,
           id_book: bookId,
@@ -303,7 +341,6 @@ async function main() {
         method: 'PUT',
         token: librarianToken,
         body: {
-          loan_date: '2026-02-02',
           status: 'Borrowed',
           id_member: memberId,
           id_book: bookId,
@@ -315,7 +352,6 @@ async function main() {
         method: 'PUT',
         token: librarianToken,
         body: {
-          loan_date: '2026-02-02',
           status: 'Returned',
           id_member: memberId,
           id_book: bookId,
@@ -327,7 +363,6 @@ async function main() {
         method: 'PUT',
         token: librarianToken,
         body: {
-          loan_date: '2026-02-02',
           status: 'Returned',
           id_member: memberId,
           id_book: bookId,
@@ -347,11 +382,48 @@ async function main() {
       });
       assert.equal(duplicateReturn.status, 409);
 
+      const inactiveMember = await request(`/api/members/${memberId}`, {
+        method: 'PUT',
+        token: librarianToken,
+        body: {
+          first_name: 'API',
+          last_name: 'Member Updated',
+          email: `auth.member.${marker}@example.com`,
+          registration_date: '2026-01-01',
+          status: 'Inactive',
+        },
+      });
+      assert.equal(inactiveMember.status, 200);
+      try {
+        const inactiveBorrow = await request('/api/loans', {
+          method: 'POST',
+          token: librarianToken,
+          body: {
+            status: 'Borrowed',
+            id_member: memberId,
+            id_book: bookId,
+          },
+        });
+        assert.equal(inactiveBorrow.status, 409);
+      } finally {
+        const activeMember = await request(`/api/members/${memberId}`, {
+          method: 'PUT',
+          token: librarianToken,
+          body: {
+            first_name: 'API',
+            last_name: 'Member Updated',
+            email: `auth.member.${marker}@example.com`,
+            registration_date: '2026-01-01',
+            status: 'Active',
+          },
+        });
+        assert.equal(activeMember.status, 200);
+      }
+
       const reopenReturnedLoan = await request(`/api/loans/${loanId}`, {
         method: 'PUT',
         token: librarianToken,
         body: {
-          loan_date: '2026-02-02',
           status: 'Borrowed',
           id_member: memberId,
           id_book: bookId,
@@ -369,29 +441,13 @@ async function main() {
         method: 'DELETE',
         token: librarianToken,
       });
-      assert.equal(loanDeleted.status, 200);
-      loanId = undefined;
+      assert.equal(loanDeleted.status, 409);
 
-      const bookDeleted = await request(`/api/books/${bookId}`, {
-        method: 'DELETE',
+      const loanAfterDeleteAttempt = await request(`/api/loans/${loanId}`, {
         token: librarianToken,
       });
-      assert.equal(bookDeleted.status, 200);
-      bookId = undefined;
-
-      const memberDeleted = await request(`/api/members/${memberId}`, {
-        method: 'DELETE',
-        token: librarianToken,
-      });
-      assert.equal(memberDeleted.status, 200);
-      memberId = undefined;
-
-      const authorDeleted = await request(`/api/authors/${authorId}`, {
-        method: 'DELETE',
-        token: librarianToken,
-      });
-      assert.equal(authorDeleted.status, 200);
-      authorId = undefined;
+      assert.equal(loanAfterDeleteAttempt.status, 200);
+      assert.equal(loanAfterDeleteAttempt.body.loan.status, 'Returned');
     });
 
     await runTest('le bibliothécaire ne peut pas gérer les utilisateurs', async () => {
@@ -552,30 +608,76 @@ async function main() {
     });
   } finally {
     if (server?.listening) {
-      await new Promise((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      });
-    }
-
-    if (loanId !== undefined) {
-      await loans.deleteLoan(loanId);
-    }
-    if (bookId !== undefined) {
-      await books.deleteBook(bookId);
-    }
-    if (memberId !== undefined) {
-      await members.deleteMember(memberId);
-    }
-    if (authorId !== undefined) {
-      await authors.deleteAuthor(authorId);
-    }
-    for (const id of [createdUserId, inactiveId, librarianId, adminId]) {
-      if (id !== undefined) {
-        await userModel.deleteUser(id);
+      try {
+        await new Promise((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+        });
+      } catch (error) {
+        failures.push({ name: 'fermeture du serveur de test', error });
+        console.error(`FAIL - fermeture du serveur de test: ${error.message}`);
       }
     }
 
-    await pool.end();
+    if (loanId !== undefined) {
+      try {
+        // Teardown removes only this fixture; application logic keeps loan history.
+        const [result] = await pool.execute(
+          `DELETE FROM LOAN
+           WHERE id_loan = ? AND id_member = ? AND id_book = ? AND id_user = ?`,
+          [loanId, memberId, bookId, librarianId],
+        );
+        assert.equal(result.affectedRows, 1);
+        console.log('PASS - nettoyage de l’emprunt de test');
+      } catch (error) {
+        failures.push({ name: 'nettoyage de l’emprunt de test', error });
+        console.error(`FAIL - nettoyage de l’emprunt de test: ${error.message}`);
+      }
+    }
+    if (bookId !== undefined) {
+      try {
+        await books.deleteBook(bookId);
+        console.log('PASS - nettoyage du livre de test');
+      } catch (error) {
+        failures.push({ name: 'nettoyage du livre de test', error });
+        console.error(`FAIL - nettoyage du livre de test: ${error.message}`);
+      }
+    }
+    if (memberId !== undefined) {
+      try {
+        await members.deleteMember(memberId);
+        console.log('PASS - nettoyage du membre de test');
+      } catch (error) {
+        failures.push({ name: 'nettoyage du membre de test', error });
+        console.error(`FAIL - nettoyage du membre de test: ${error.message}`);
+      }
+    }
+    if (authorId !== undefined) {
+      try {
+        await authors.deleteAuthor(authorId);
+        console.log('PASS - nettoyage de l’auteur de test');
+      } catch (error) {
+        failures.push({ name: 'nettoyage de l’auteur de test', error });
+        console.error(`FAIL - nettoyage de l’auteur de test: ${error.message}`);
+      }
+    }
+    for (const id of [createdUserId, inactiveId, librarianId, adminId]) {
+      if (id !== undefined) {
+        try {
+          await userModel.deleteUser(id);
+          console.log(`PASS - nettoyage de l’utilisateur ${id}`);
+        } catch (error) {
+          failures.push({ name: `nettoyage de l’utilisateur ${id}`, error });
+          console.error(`FAIL - nettoyage de l’utilisateur ${id}: ${error.message}`);
+        }
+      }
+    }
+
+    try {
+      await pool.end();
+    } catch (error) {
+      failures.push({ name: 'fermeture du pool MySQL', error });
+      console.error(`FAIL - fermeture du pool MySQL: ${error.message}`);
+    }
   }
 
   if (failures.length > 0) {

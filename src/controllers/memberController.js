@@ -23,6 +23,14 @@ function respondWithError(res, error, action) {
     return res.status(400).json({ message: error.message });
   }
 
+  if (error?.code === 'ER_DUP_ENTRY') {
+    return res.status(409).json({ message: 'Un membre avec cet e-mail existe déjà.' });
+  }
+
+  if (error?.code === 'ER_ROW_IS_REFERENCED_2') {
+    return res.status(409).json({ message: 'Ce membre est référencé par un historique d’emprunt.' });
+  }
+
   console.error(`Erreur lors de ${action}:`, error);
   return res.status(500).json({ message: 'Erreur interne du serveur.' });
 }

@@ -38,12 +38,11 @@ CREATE TABLE BOOK (
     id_book INT NOT NULL AUTO_INCREMENT,
     title VARCHAR(255) NOT NULL,
     isbn VARCHAR(20) NULL,
-    inventory_code VARCHAR(50) NULL,
+    inventory_code VARCHAR(50) NOT NULL,
     publication_date DATE NULL,
     category VARCHAR(100) NULL,
     id_author INT NOT NULL,
     CONSTRAINT pk_book PRIMARY KEY (id_book),
-    CONSTRAINT uq_book_isbn UNIQUE (isbn),
     CONSTRAINT uq_book_inventory_code UNIQUE (inventory_code),
     CONSTRAINT fk_book_author
         FOREIGN KEY (id_author)

@@ -8,6 +8,22 @@ class ActiveLoanConflictError extends Error {
   }
 }
 
+class MemberInactiveError extends Error {
+  constructor() {
+    super('Un membre inactif ne peut pas effectuer un emprunt.');
+    this.name = 'MemberInactiveError';
+    this.code = 'MEMBER_INACTIVE';
+  }
+}
+
+class LoanDeletionDisabledError extends Error {
+  constructor() {
+    super('La suppression des emprunts est désactivée afin de préserver l’historique.');
+    this.name = 'LoanDeletionDisabledError';
+    this.code = 'LOAN_DELETION_DISABLED';
+  }
+}
+
 async function withAvailableBookLock(bookId, excludedLoanId, action) {
   const connection = await pool.getConnection();
   let connectionDestroyed = false;
@@ -16,17 +32,23 @@ async function withAvailableBookLock(bookId, excludedLoanId, action) {
     await connection.beginTransaction();
 
     try {
-      await connection.execute(
+      const [books] = await connection.execute(
         'SELECT id_book FROM BOOK WHERE id_book = ? FOR UPDATE',
         [bookId],
       );
+      if (books.length === 0) {
+        const error = new Error('Livre introuvable.');
+        error.code = 'BOOK_NOT_FOUND';
+        throw error;
+      }
 
       const query = excludedLoanId === null
         ? `SELECT id_loan FROM LOAN
-           WHERE id_book = ? AND return_date IS NULL
+           WHERE id_book = ? AND return_date IS NULL AND LOWER(status) <> 'returned'
            LIMIT 1 FOR UPDATE`
         : `SELECT id_loan FROM LOAN
-           WHERE id_book = ? AND return_date IS NULL AND id_loan <> ?
+           WHERE id_book = ? AND return_date IS NULL
+             AND LOWER(status) <> 'returned' AND id_loan <> ?
            LIMIT 1 FOR UPDATE`;
       const params = excludedLoanId === null
         ? [bookId]
@@ -60,40 +82,10 @@ async function withAvailableBookLock(bookId, excludedLoanId, action) {
   }
 }
 
-function getLoanDates(loanDate) {
-  if (
-    typeof loanDate !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(loanDate)
-  ) {
-    throw new TypeError('loan_date doit être une date valide au format YYYY-MM-DD.');
-  }
-
-  const parsedDate = new Date(`${loanDate}T00:00:00.000Z`);
-  if (
-    Number.isNaN(parsedDate.getTime()) ||
-    parsedDate.toISOString().slice(0, 10) !== loanDate
-  ) {
-    throw new TypeError('loan_date doit être une date valide au format YYYY-MM-DD.');
-  }
-
-  const dueDate = new Date(parsedDate.getTime());
-  dueDate.setUTCDate(dueDate.getUTCDate() + 14);
-  if (dueDate.getUTCFullYear() > 9999) {
-    throw new TypeError('due_date calculée est hors de la plage autorisée.');
-  }
-
-  return {
-    loanDate: parsedDate.toISOString().slice(0, 10),
-    dueDate: dueDate.toISOString().slice(0, 10),
-  };
-}
-
 function validateLoan(loan) {
   if (!loan || typeof loan !== 'object') {
     throw new TypeError('loan doit être un objet valide.');
   }
-
-  const dates = getLoanDates(loan.loan_date);
 
   for (const field of ['id_member', 'id_book', 'id_user']) {
     if (!Number.isInteger(loan[field]) || loan[field] <= 0) {
@@ -104,8 +96,23 @@ function validateLoan(loan) {
   if (typeof loan.status !== 'string' || loan.status.trim() === '') {
     throw new TypeError('status doit être une chaîne non vide.');
   }
+}
 
-  return dates;
+async function assertMemberActive(connection, memberId) {
+  const [members] = await connection.execute(
+    'SELECT status FROM MEMBER WHERE id_member = ? FOR UPDATE',
+    [memberId],
+  );
+
+  if (members.length === 0) {
+    const error = new Error('Membre introuvable.');
+    error.code = 'MEMBER_NOT_FOUND';
+    throw error;
+  }
+
+  if (String(members[0].status).toLowerCase() !== 'active') {
+    throw new MemberInactiveError();
+  }
 }
 
 async function getAllLoans() {
@@ -121,8 +128,26 @@ async function getLoanById(id) {
   return rows[0] ?? null;
 }
 
+async function getActiveLoans() {
+  const [rows] = await pool.execute(
+    `SELECT * FROM LOAN
+     WHERE return_date IS NULL AND LOWER(status) <> 'returned'`,
+  );
+  return rows;
+}
+
+async function getOverdueLoans() {
+  const [rows] = await pool.execute(
+    `SELECT * FROM LOAN
+     WHERE return_date IS NULL
+       AND LOWER(status) <> 'returned'
+       AND due_date < CURRENT_DATE`,
+  );
+  return rows;
+}
+
 async function createLoan(loan) {
-  const { loanDate, dueDate } = validateLoan(loan);
+  validateLoan(loan);
   if (loan.status.trim().toLowerCase() === 'returned') {
     throw new TypeError('Un emprunt ne peut pas être créé comme déjà retourné.');
   }
@@ -130,25 +155,25 @@ async function createLoan(loan) {
   const [result] = await withAvailableBookLock(
     loan.id_book,
     null,
-    (connection) => connection.execute(
+    async (connection) => {
+      await assertMemberActive(connection, loan.id_member);
+      return connection.execute(
       `INSERT INTO LOAN (loan_date, due_date, return_date, status, id_member, id_book, id_user)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (CURRENT_DATE, DATE_ADD(CURRENT_DATE, INTERVAL 14 DAY), NULL, ?, ?, ?, ?)`,
       [
-        loanDate,
-        dueDate,
-        null,
         loan.status.trim(),
         loan.id_member,
         loan.id_book,
         loan.id_user,
       ],
-    ),
+      );
+    },
   );
   return result.insertId;
 }
 
 async function updateLoan(id, loan) {
-  const { loanDate, dueDate } = validateLoan(loan);
+  validateLoan(loan);
   const returnDate = loan.return_date ?? null;
   const isReturned = loan.status.trim().toLowerCase() === 'returned';
 
@@ -158,13 +183,10 @@ async function updateLoan(id, loan) {
 
   const update = (executor) => executor.execute(
     `UPDATE LOAN
-     SET loan_date = ?, due_date = ?,
-         status = CASE WHEN return_date IS NULL THEN ? ELSE 'Returned' END,
+     SET status = CASE WHEN return_date IS NULL THEN ? ELSE 'Returned' END,
          id_member = ?, id_book = ?, id_user = ?
      WHERE id_loan = ?`,
     [
-      loanDate,
-      dueDate,
       loan.status.trim(),
       loan.id_member,
       loan.id_book,
@@ -174,7 +196,10 @@ async function updateLoan(id, loan) {
   );
 
   const [result] = returnDate === null
-    ? await withAvailableBookLock(loan.id_book, id, update)
+    ? await withAvailableBookLock(loan.id_book, id, async (connection) => {
+      await assertMemberActive(connection, loan.id_member);
+      return update(connection);
+    })
     : await update(pool);
   return result.affectedRows > 0;
 }
@@ -190,15 +215,13 @@ async function returnLoan(id) {
 }
 
 async function deleteLoan(id) {
-  const [result] = await pool.execute(
-    'DELETE FROM LOAN WHERE id_loan = ? AND return_date IS NOT NULL',
-    [id],
-  );
-  return result.affectedRows > 0;
+  throw new LoanDeletionDisabledError();
 }
 
 module.exports = {
   getAllLoans,
+  getActiveLoans,
+  getOverdueLoans,
   getLoanById,
   createLoan,
   updateLoan,
