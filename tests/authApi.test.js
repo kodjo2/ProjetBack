@@ -2,6 +2,7 @@ require('dotenv').config();
 
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { TEST_DATABASE_NAME } = require('../src/config/testDatabase');
 const { pool, testConnection } = require('../src/config/database');
 const authors = require('../src/models/authorModel');
 const books = require('../src/models/bookModel');
@@ -35,6 +36,7 @@ async function main() {
   }
 
   try {
+    assert.equal(process.env.DB_NAME, TEST_DATABASE_NAME);
     await testConnection();
 
     adminId = await userModel.createUser({

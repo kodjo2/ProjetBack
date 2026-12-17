@@ -1,6 +1,11 @@
 require('dotenv').config();
 
 const mysql = require('mysql2/promise');
+const { assertTestDatabaseName } = require('./testDatabase');
+
+if (process.env.NODE_ENV === 'test') {
+  assertTestDatabaseName(process.env.DB_NAME);
+}
 
 const pool = mysql.createPool({
   host: process.env.DB_HOST,

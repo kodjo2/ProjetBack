@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { TEST_DATABASE_NAME } = require('../src/config/testDatabase');
 const { pool } = require('../src/config/database');
 const {
   getAllBooks,
@@ -50,9 +51,9 @@ async function main() {
 
   try {
     const databaseIsCorrect = await runTest(
-      'configuration de la base library_manager',
+      'configuration de la base de test isolée',
       async () => {
-        assert.equal(process.env.DB_NAME, 'library_manager');
+        assert.equal(process.env.DB_NAME, TEST_DATABASE_NAME);
       },
     );
 
